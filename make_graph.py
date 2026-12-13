@@ -25,7 +25,9 @@ def stage(name, mode, incoming, a, b, c):
     return name + ":Output"
 
 
+add("pitch", "pig_stage", {"Mode": 7, "Enabled": 0, "A": 12, "B": 0.65}, "pig_stage")
 add("drive_in", "copy")
+link("pitch:Output", "drive_in:In")
 add("drive_cut", "bq_highpass", {"Freq": 75, "Q": 0.707})
 add("magnitude", "abs")
 add("scale", "linear", {"Mult": 3.3, "Add": 1})
@@ -61,22 +63,41 @@ output = stage("tremolo", 4, "flange_mix:Out", 4.2, 0.65, 0.24)
 output = stage("delay", 5, output, 370, 0.35, 0.33)
 output = stage("looper", 6, output, 0.62, 0, 0)
 
-capture, playback, destination, *options = sys.argv[1:]
+capture, playback, destination, cabinet, *options = sys.argv[1:]
 node_name = options[0] if options else "pig-pedal"
+add("amp_in", "copy")
+add("amp_preamp", "pig_amp", {"Gain": 4}, "pig_amp")
+add("amp_bass", "bq_lowshelf", {"Freq": 140, "Q": 0.7, "Gain": 0})
+add("amp_mid", "bq_peaking", {"Freq": 780, "Q": 0.8, "Gain": 0})
+add("amp_treble", "bq_highshelf", {"Freq": 2600, "Q": 0.7, "Gain": 0})
+add("amp_cab", "convolver")
+nodes[-1]["config"] = {"filename": cabinet, "blocksize": 64}
+add("amp_master", "linear", {"Mult": 1, "Add": 0})
+add("amp_limit", "clamp", {"Min": -0.92, "Max": 0.92})
+add("amp_mix", "mixer", {"Gain 1": 1, "Gain 2": 0})
+for start, end in (
+    (output, "amp_in:In"), ("amp_in:Out", "amp_mix:In 1"), ("amp_in:Out", "amp_preamp:Input"),
+    ("amp_preamp:Output", "amp_bass:In"), ("amp_bass:Out", "amp_mid:In"),
+    ("amp_mid:Out", "amp_treble:In"), ("amp_treble:Out", "amp_cab:In"),
+    ("amp_cab:Out", "amp_master:In"), ("amp_master:Out", "amp_limit:In"),
+    ("amp_limit:Out", "amp_mix:In 2"),
+):
+    link(start, end)
 args = {
     "node.name": node_name,
     "node.description": "PiG Pedalboard",
-    "node.latency": "384/48000",
+    "node.latency": "320/48000",
     "audio.rate": 48000,
     "audio.channels": 1,
     "audio.position": ["MONO"],
-    "filter.graph": {"nodes": nodes, "links": links, "inputs": ["drive_in:In"], "outputs": [output]},
+    "filter.graph": {"nodes": nodes, "links": links, "inputs": ["pitch:Input"], "outputs": ["amp_mix:Out"]},
 }
 for stream, target in (("capture", capture), ("playback", playback)):
     args[stream + ".props"] = {
         "target.object": target, "node.name": ("input" if stream == "capture" else "output") + "." + node_name,
         "node.autoconnect": True, "node.dont-fallback": True,
     }
+args["playback.props"]["node.force-quantum"] = 320
 config = {
     "context.properties": {"log.level": 1},
     "context.spa-libs": {"audio.convert.*": "audioconvert/libspa-audioconvert", "support.*": "support/libspa-support"},

@@ -61,6 +61,10 @@ function report(error) {
 
 function format(value, units) {
   const number = Number(value);
+  if (units === "interval") {
+    const semitones = [-24, -12, -7, -5, -2, 0, 2, 5, 7, 12, 24][number + 5];
+    return semitones === 0 ? "Unison" : `${semitones > 0 ? "+" : ""}${semitones} st`;
+  }
   return `${units === "dB" && number > 0 ? "+" : ""}${number}${units ? " " + units : ""}`;
 }
 

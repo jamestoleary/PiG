@@ -1,4 +1,5 @@
 {
+  "pitch": {"name":"Octave / Pitch","color":"#f1a0d0","controls":{"shift":["Pitch shift",-5,5,1,4,"interval"],"mix":["Mix",0,100,1,65,"%"]}},
   "overdrive": {"name":"Overdrive","color":"#efbd50","controls":{"drive":["Drive",0.5,12,0.1,3.3,""],"tone":["Tone",1500,10000,100,6000,"Hz"],"level":["Level",-6,15,0.5,6,"dB"]}},
   "distortion": {"name":"Distortion","color":"#f38067","controls":{"gain":["Gain",2,38,0.5,18,""],"tone":["Tone",1200,8500,50,3450,"Hz"],"level":["Level",-12,8,0.5,-3,"dB"]}},
   "phaser": {"name":"Phaser","color":"#9ace7f","controls":{"rate":["Rate",0.05,3,0.01,0.45,"Hz"],"depth":["Depth",0,100,1,70,"%"],"feedback":["Feedback",0,60,1,26,"%"]}},

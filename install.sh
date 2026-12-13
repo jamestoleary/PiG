@@ -23,21 +23,24 @@ fi
 include="$scratch/packages/usr/include"
 gcc -std=c11 -Wall -Wextra -Werror -O3 -fPIC -shared -I"$include" "$source_dir/dsp/pig_stage.c" -lm -o "$scratch/pig_stage.so"
 gcc -std=c11 -Wall -Wextra -Werror -O3 -fPIC -shared -I"$include" "$source_dir/amp/pig_amp.c" -lm -o "$scratch/pig_amp.so"
-python3 "$source_dir/make_graph.py" "$capture" "$playback" "$scratch/audio.conf"
+python3 "$source_dir/amp/make_amp.py" "$scratch"
+python3 "$source_dir/make_graph.py" "$capture" "$playback" "$scratch/audio.conf" "$app/amp/british-cab.wav"
 python3 -m py_compile "$source_dir/"{dashboard,diagnostics,loop_store,make_graph,wait_audio}.py "$source_dir/amp/"{amp_control,make_amp}.py
 
 for service in pig-pedal.service pig-amp.service pig-pedal-audio.service; do
   if systemctl --user is-active --quiet "$service"; then systemctl --user stop "$service"; fi
 done
+if systemctl --user is-enabled --quiet pig-amp.service; then
+  systemctl --user disable pig-amp.service
+fi
 mkdir -p "$app/amp" "$units"
 install -m 0644 "$source_dir/"{dashboard.py,diagnostics.py,loop_store.py,wait_audio.py,board.json,index.html,style.css,app.js} "$app/"
-install -m 0644 "$scratch/"{audio.conf,pig_stage.so} "$scratch/packages/usr/lib/ladspa/flanger_1191.so" "$app/"
-install -m 0644 "$source_dir/amp/amp_control.py" "$scratch/pig_amp.so" "$app/amp/"
-python3 "$source_dir/amp/make_amp.py" "$app/amp" "$playback"
+install -m 0644 "$scratch/"{audio.conf,pig_stage.so,pig_amp.so} "$scratch/packages/usr/lib/ladspa/flanger_1191.so" "$app/"
+install -m 0644 "$source_dir/amp/amp_control.py" "$scratch/british-cab.wav" "$app/amp/"
 install -m 0644 "$source_dir/services/"*.service "$units/"
 systemctl --user daemon-reload
-systemctl --user enable --now pig-amp.service pig-pedal.service
+systemctl --user enable --now pig-pedal.service
 if [[ "$(loginctl show-user "$USER" -p Linger --value)" != yes ]]; then
   loginctl --no-ask-password enable-linger "$USER" || printf 'Enable lingering with sudo loginctl enable-linger %s for startup before login.\n' "$USER"
 fi
-systemctl --user is-active pig-pedal.service pig-pedal-audio.service pig-amp.service
+systemctl --user is-active pig-pedal.service pig-pedal-audio.service

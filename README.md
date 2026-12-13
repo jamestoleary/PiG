@@ -7,7 +7,8 @@ PiG runs a guitar pedalboard and browser dashboard on a Raspberry Pi 3 Model B. 
 - Plug the guitar into the Scarlett instrument input, select INST, and plug headphones into the Scarlett. Turn Direct Monitor off to hear the processed signal.
 - Artist Tones loads a pedal recipe. **Return to my board** restores the controls from before the audition.
 - The **British Crunch** head adds a modeled amp and cabinet. Adjust **Master** to compare amp on and bypass at similar loudness. Its starting level was set with a reference signal.
-- The pedal cards follow signal order. The optional amplifier processes the board output so a recorded phrase can be used to compare amp settings.
+- The pedal cards follow signal order. The optional amplifier runs in the same PipeWire graph and processes the board output, so you can compare amp settings on a recorded phrase without routing it through another audio stream.
+- **Octave / Pitch** offers five intervals above and below the played note, from two semitones to two octaves. Use **Mix** to blend the shifted voice with the guitar. The shifted voice uses short delay windows. The bypass and unison paths pass the guitar through directly.
 - Stop a loop before switching banks. The round switch cycles through record, play, and overdub. Completing a recording or stopping saves the bank. **Save** also saves explicitly. Each bank holds up to 30 seconds.
 - Open **Diagnostics** for free SD space, temperature, CPU usage, playback errors, power flags, and the PipeWire block duration. Block duration is one processing interval. It differs from measured guitar-to-headphone latency. **Mark dropout** saves a snapshot alongside the time you heard a glitch.
 
@@ -21,12 +22,14 @@ ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 admin@PiG.local
 
 Open [the dashboard](http://127.0.0.1:8765/) and leave the SSH connection running. The web server listens on PiG's loopback interface. At startup it can show **Waiting for Scarlett** while the hardware is unavailable.
 
+On PiG installations with the local-network HTTP proxy enabled, open [pig.local](http://pig.local/) from the same network.
+
 ## Edit the code
 
 | File | What it controls |
 | --- | --- |
-| [dsp/pig_stage.c](dsp/pig_stage.c) | Distortion, phaser, chorus, tremolo, digital delay, and the looper |
-| [make_graph.py](make_graph.py) | PipeWire signal order and connections, including overdrive and flanger |
+| [dsp/pig_stage.c](dsp/pig_stage.c) | Octave and pitch, distortion, phaser, chorus, tremolo, digital delay, and the looper |
+| [make_graph.py](make_graph.py) | PipeWire signal order, processing block size, and connections, including overdrive and flanger |
 | [amp/pig_amp.c](amp/pig_amp.c) and [amp/make_amp.py](amp/make_amp.py) | British-style preamp and generated cabinet response |
 | [board.json](board.json) | Pedal names, control ranges, defaults, and colours |
 | [app.js](app.js) | Artist tone recipes, knobs, footswitches, banks, and diagnostics UI |

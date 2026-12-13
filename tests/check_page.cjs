@@ -79,7 +79,9 @@ async function run() {
   vm.runInNewContext(script, context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ids.message.textContent, "");
-  assert.equal(ids.pedals.children.length, 8);
+  assert.equal(ids.pedals.children.length, 9);
+  const pitch = ids.pedals.children.find(card => card.attrs["aria-labelledby"] === "pitch");
+  assert.equal(pitch.children[1].children[0].children.at(-1).textContent, "+12 st");
   assert.equal(ids.connection.textContent, "Scarlett connected");
   const distortion = ids.pedals.children.find(card => card.attrs["aria-labelledby"] === "distortion");
   const footswitch = distortion.children.at(-1);
@@ -129,6 +131,6 @@ async function run() {
   ids.markDropout.handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ids.diagnosticMessage.textContent, "Dropout marked.");
-  console.log("All eight pedals, five tone presets, amp bypass, ten banks, and diagnostics initialized and responded.");
+  console.log("All nine pedals, pitch controls, five tone presets, amp bypass, ten banks, and diagnostics initialized and responded.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

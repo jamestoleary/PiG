@@ -5,6 +5,17 @@
 
 const LADSPA_Descriptor *ladspa_descriptor(unsigned long index);
 
+static double power_at(const float *samples, size_t count, double frequency)
+{
+    double real = 0, imaginary = 0;
+    for (size_t i = 0; i < count; i++) {
+        const double phase = 6.283185307179586 * frequency * i / 48000;
+        real += samples[i] * cos(phase);
+        imaginary += samples[i] * sin(phase);
+    }
+    return real * real + imaginary * imaginary;
+}
+
 int main(void)
 {
     static float input[40000], output[40000];
@@ -69,4 +80,25 @@ int main(void)
     assert(fabsf(output[35520] - .1155f) < .001f);
     descriptor->cleanup(instance);
     puts("Two independent loop banks, record, playback, overdub, stop, clear, and timed delay repeats passed.");
+    for (int shift = -12; shift <= 12; shift += 24) {
+        instance = descriptor->instantiate(descriptor, 48000);
+        assert(instance);
+        descriptor->connect_port(instance, 0, input);
+        descriptor->connect_port(instance, 1, output);
+        for (size_t i = 0; i < 7; i++) descriptor->connect_port(instance, 2 + i, settings + i);
+        settings[0] = 7;
+        settings[1] = 1;
+        settings[2] = shift;
+        settings[3] = 1;
+        for (size_t i = 0; i < 40000; i++) input[i] = 0.2f * sin(6.283185307179586 * 500 * i / 48000);
+        descriptor->run(instance, 40000);
+        double expected = shift > 0 ? 1000 : 250;
+        double shifted = power_at(output + 16000, 24000, expected);
+        assert(shifted > 25 * power_at(output + 16000, 24000, 500));
+        settings[2] = 0;
+        descriptor->run(instance, 1024);
+        for (size_t i = 0; i < 1024; i++) assert(fabsf(output[i] - input[i]) < 1e-6f);
+        descriptor->cleanup(instance);
+    }
+    puts("Octave up, octave down, and zero-shift dry pass passed.");
 }

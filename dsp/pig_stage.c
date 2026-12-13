@@ -9,7 +9,7 @@
 #include <ladspa.h>
 
 enum { IN, OUT, MODE, ENABLED, A, B, C, TRANSPORT, BANK, PORTS };
-enum { DISTORTION = 1, PHASER, CHORUS, TREMOLO, DELAY, LOOPER };
+enum { DISTORTION = 1, PHASER, CHORUS, TREMOLO, DELAY, LOOPER, PITCH };
 enum { EMPTY, RECORD, PLAY, OVERDUB, STOP, CLEAR };
 enum { BANK_COUNT = 10, LOOP_RATE = 48000, BANK_FRAMES = LOOP_RATE * 30 };
 static const float tau = 6.28318530718f;
@@ -97,6 +97,20 @@ static float next_lfo(Stage *stage, float rate)
     return result;
 }
 
+static float pitch_shift(Stage *stage, float input, float step, float span, float shortest,
+                         float blend, unsigned long ring_size)
+{
+    stage->phase += step;
+    if (stage->phase < 0.0f) stage->phase += 1.0f;
+    if (stage->phase >= 1.0f) stage->phase -= 1.0f;
+    float other = stage->phase < 0.5f ? stage->phase + 0.5f : stage->phase - 0.5f;
+    float window = 0.5f - 0.5f * cosf(tau * stage->phase);
+    float first = delay_read(stage, shortest + stage->phase * span, ring_size);
+    float second = delay_read(stage, shortest + other * span, ring_size);
+    float shifted = window * first + (1.0f - window) * second;
+    return input + blend * (shifted - input);
+}
+
 static float phaser(Stage *stage, float input, float rate, float depth, float feedback)
 {
     float lfo = 0.5f + 0.5f * next_lfo(stage, rate);
@@ -155,6 +169,8 @@ static void run(LADSPA_Handle handle, unsigned long samples)
     float fade = fminf(1.0f, 180.0f / stage->rate);
     float tone = fminf(0.95f, tau * b / stage->rate);
     unsigned long ring_size = stage->rate * 2;
+    float pitch_span = 0.024f * stage->rate;
+    float pitch_step = mode == PITCH ? (1.0f - exp2f(a / 12.0f)) / pitch_span : 0.0f;
     if (mode == LOOPER && stage->banks) {
         unsigned long bank = (unsigned long)clamp(*stage->ports[BANK], 0, BANK_COUNT - 1);
         if (bank != stage->bank) {
@@ -204,6 +220,12 @@ static void run(LADSPA_Handle handle, unsigned long samples)
         case LOOPER:
             output[i] = stage->banks ? loop_sample(stage, dry, a) : dry;
             continue;
+        case PITCH:
+            if (a != 0.0f && (enabled || stage->mix > 0.001f)) {
+                wet = pitch_shift(stage, dry, pitch_step, pitch_span, 0.002f * stage->rate, b, ring_size);
+            }
+            delay_write(stage, dry, ring_size);
+            break;
         }
         stage->mix += fade * (enabled - stage->mix);
         output[i] = dry + stage->mix * (wet - dry);
@@ -239,9 +261,9 @@ static const char *port_names[PORTS] = {
 };
 #define BOUNDED (LADSPA_HINT_BOUNDED_BELOW | LADSPA_HINT_BOUNDED_ABOVE)
 static const LADSPA_PortRangeHint hints[PORTS] = {
-    [MODE] = {BOUNDED | LADSPA_HINT_INTEGER, 1, 6},
+    [MODE] = {BOUNDED | LADSPA_HINT_INTEGER, 1, 7},
     [ENABLED] = {BOUNDED | LADSPA_HINT_TOGGLED, 0, 1},
-    [A] = {BOUNDED, 0, 1200},
+    [A] = {BOUNDED, -24, 1200},
     [B] = {BOUNDED, 0, 12000},
     [C] = {BOUNDED, 0, 3},
     [TRANSPORT] = {BOUNDED | LADSPA_HINT_INTEGER, 0, 5},

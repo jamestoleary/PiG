@@ -7,7 +7,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from amp.amp_control import Amp, INPUT as AMP_INPUT, OUTPUT as AMP_OUTPUT, linked
+from amp.amp_control import Amp
 from loop_store import COUNT, RATE, LoopStore
 from diagnostics import Diagnostics
 
@@ -17,7 +17,7 @@ LIVE = ROOT / "board-live.json"
 HANDOFF = Path(os.environ["XDG_RUNTIME_DIR"]) / "pig-pedal-dashboard.json"
 DEFS = json.loads((ROOT / "board.json").read_text())
 PORT = 8765
-HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}", "pig.local", "pig.local:80"}
 FILES = {
     "/": ("index.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
@@ -25,6 +25,7 @@ FILES = {
     "/board.json": ("board.json", "application/json"),
 }
 LOOP_MODES = ("empty", "recording", "playing", "overdub", "stopped")
+PITCH_STEPS = (-24, -12, -7, -5, -2, 0, 2, 5, 7, 12, 24)
 
 
 def default_board():
@@ -73,6 +74,8 @@ def validate(name, patch):
         _, low, high, *_ = DEFS[name]["controls"][key]
         if type(value) not in (float, int) or not low <= value <= high or not math.isfinite(value):
             raise ValueError(f"{key.capitalize()} is outside its range.")
+        if name == "pitch" and key == "shift" and not float(value).is_integer():
+            raise ValueError("Choose one of the pitch intervals.")
     return patch
 
 
@@ -90,9 +93,7 @@ def inspect():
         re.search(rf"alsa_{direction}\.usb-Focusrite_Scarlett_Solo_USB[^\n]+\n(?:[ \t]+\|[^\n]+\n)*?[ \t]+\|[^\n]*{stream}\.pig-pedal:", links)
         for direction, stream in (("input", "input"), ("output", "output"))
     )
-    sink = re.search(r"(?m)^(alsa_output\.usb-Focusrite_Scarlett_Solo_USB[^\s]+\.HiFi__Line1__sink):", links)
-    amplified = bool(sink) and linked(links, "output.pig-pedal", AMP_INPUT) and linked(links, AMP_OUTPUT, sink[1])
-    connected = bool(guitar and (direct or amplified))
+    connected = bool(guitar and direct)
     return match[1], connected
 
 
@@ -113,7 +114,9 @@ class Board:
             saved = json.loads(HANDOFF.read_text())
             node, _ = inspect()
             if saved["node"] == node and saved["serial"] == self.serial(node) and saved["loop"] in LOOP_MODES:
-                self.settings = {name: validate(name, values) for name, values in saved["pedals"].items()}
+                self.settings = default_board()
+                for name, values in saved["pedals"].items():
+                    self.settings[name].update(validate(name, values))
                 self.node, self.loop_mode = node, saved["loop"]
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             pass
@@ -155,6 +158,8 @@ class Board:
                     value /= 100
                 elif definition[-1] == "dB":
                     value = gain(value)
+                elif definition[-1] == "interval":
+                    value = PITCH_STEPS[int(value) + 5]
                 controls[f"{name}:{letter}"] = value
         controls["looper:Transport"] = transport
         controls["looper:Bank"] = bank
@@ -233,7 +238,7 @@ class Board:
 
 
 board = Board()
-amp = Amp()
+amp = Amp(inspect)
 diagnostics = Diagnostics()
 
 
@@ -250,10 +255,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def allowed(self):
-        host = self.headers.get("Host")
+        host = self.headers.get("Host", "").lower()
         if host in HOSTS and self.headers.get("Origin") in (None, "http://" + host):
             return True
-        self.reply(403, {"error": "Open the dashboard through its local SSH connection."})
+        self.reply(403, {"error": "Open the dashboard at pig.local or through the SSH tunnel."})
         return False
 
     def do_GET(self):
@@ -330,6 +335,8 @@ if __name__ == "__main__":
             try:
                 with board.lock:
                     board.sync()
+                    node = board.node
+                amp.ensure(node)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                 pass
 

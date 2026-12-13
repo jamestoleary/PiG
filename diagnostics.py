@@ -50,8 +50,9 @@ class Diagnostics:
             self.last_power = now
         playback = next((item for name, item in rows.items() if name.startswith("alsa_output.usb-Focusrite_Scarlett_Solo_USB") and item["running"]), None)
         board = rows.get("output.pig-pedal", {})
-        rate = board.get("rate", 0)
-        quantum = board.get("quantum", 0)
+        clock = next((item for name, item in rows.items() if name.startswith("alsa_input.hw_USB_") and item["running"] and item["quantum"] and item["rate"]), board)
+        rate = clock.get("rate", 0)
+        quantum = clock.get("quantum", 0)
         sample = {
             "time": int(now), "cpu": round(max(0, min(100, usage)), 1), "temperature": temperature,
             "free": free.free, "total": free.total, "power": self.power,
