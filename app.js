@@ -43,6 +43,8 @@ let queue = Promise.resolve();
 let pending = {};
 let debounce;
 let writes = 0;
+let countTimer;
+let tuningRequest = false;
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -216,11 +218,108 @@ function knob(name, key, definition) {
 
 const loopLabels = {
   empty: ["Ready · up to 30 s", "Record"],
+  "count-in": ["Count-in", "Cancel count-in"],
   recording: ["Recording", "Play loop"],
   playing: ["Playing loop", "Overdub"],
   overdub: ["Overdubbing", "Play loop"],
   stopped: ["Stopped", "Play loop"],
 };
+
+function mountMetronome(view) {
+  const group = document.createElement("div");
+  group.className = "metronome";
+  view.metronome = document.createElement("button");
+  view.metronome.type = "button";
+  view.metronome.textContent = "Metronome";
+  view.metronome.disabled = true;
+  view.metronome.addEventListener("click", () => send("/api/tempo", {metronome: !current.metronome}));
+  const tap = document.createElement("button");
+  view.tap = tap;
+  tap.type = "button";
+  tap.textContent = "Tap tempo";
+  tap.disabled = true;
+  const label = document.createElement("label");
+  label.textContent = "BPM";
+  const bpm = document.createElement("input");
+  view.bpm = bpm;
+  Object.assign(bpm, {type: "number", inputMode: "numeric", min: 40, max: 240, step: 1, value: 120, disabled: true});
+  label.append(bpm);
+  bpm.addEventListener("change", () => {
+    const value = Number(bpm.value);
+    if (!Number.isInteger(value) || value < 40 || value > 240) {
+      report(new Error("Enter a whole-number tempo from 40 to 240 BPM."));
+      bpm.value = current.bpm;
+      return;
+    }
+    send("/api/tempo", {bpm: value});
+  });
+  bpm.addEventListener("keydown", event => {
+    if (event.key === "Enter") bpm.blur();
+  });
+  let taps = [];
+  tap.addEventListener("click", () => {
+    const now = performance.now();
+    const elapsed = now - taps.at(-1);
+    if (elapsed > 2000) taps = [];
+    else if (elapsed < 200) return;
+    taps = [...taps.slice(-5), now];
+    if (taps.length < 2) {
+      message.textContent = "Tap again to set the tempo.";
+      return;
+    }
+    const intervals = taps.slice(1).map((time, index) => time - taps[index]).sort((a,b) => a-b);
+    const middle = (intervals.length - 1) / 2;
+    const beat = (intervals[Math.floor(middle)] + intervals[Math.ceil(middle)]) / 2;
+    const value = Math.max(40, Math.min(240, Math.round(60000 / beat)));
+    send("/api/tempo", {bpm: value}, "Tempo set to " + value + " BPM.");
+  });
+  group.append(view.metronome, tap, label);
+  view.pedal.append(group);
+}
+
+function showLooper(view, data) {
+  const [status, next] = loopLabels[data.loop];
+  const beat = data.loop === "count-in" && data.count_in ? " " + data.count_in + " / 4" : "";
+  const caption = "Bank " + data.bank + " · " + status + beat;
+  if (view.status.textContent !== caption) view.status.textContent = caption;
+  view.legend.textContent = next;
+  view.stomp.setAttribute("aria-label", next);
+  view.pedal.dataset.on = String(["count-in", "recording", "playing", "overdub"].includes(data.loop));
+  view.stomp.disabled = !data.connected;
+  view.stop.disabled = !data.connected || ["empty", "stopped"].includes(data.loop);
+  view.save.disabled = !data.connected || ["empty", "count-in", "recording", "overdub"].includes(data.loop);
+  view.clear.disabled = !data.connected || ["empty", "count-in"].includes(data.loop);
+  view.metronome.disabled = view.tap.disabled = view.bpm.disabled = !data.connected;
+  view.metronome.setAttribute("aria-pressed", String(data.metronome));
+  if (document.activeElement !== view.bpm) view.bpm.value = data.bpm;
+  for (const [index, button] of view.banks.entries()) {
+    const filled = data.banks[index] > 0;
+    button.dataset.filled = String(filled);
+    button.setAttribute("aria-pressed", String(index + 1 === data.bank));
+    button.setAttribute("aria-label", "Bank " + (index + 1) + ", " + (filled ? data.banks[index] + " seconds" : "empty"));
+    button.disabled = !data.connected || !["empty", "stopped"].includes(data.loop);
+  }
+}
+
+function followCount() {
+  if (countTimer || current?.loop !== "count-in") return;
+  countTimer = setTimeout(async () => {
+    try {
+      if (current.loop === "count-in" && !writes) {
+        const progress = await request("/api/transport");
+        if (current.loop === "count-in" && !writes) {
+          current = {...current, ...progress};
+          showLooper(views.get("looper"), current);
+        }
+      }
+    } catch (error) {
+      report(error);
+    } finally {
+      countTimer = undefined;
+      followCount();
+    }
+  }, 100);
+}
 
 function mount(definitions) {
   for (const [name, definition] of Object.entries(definitions)) {
@@ -257,6 +356,7 @@ function mount(definitions) {
     pedal.append(header, knobs);
     const view = {pedal, controls, stomp, legend, name: definition.name};
     if (name === "looper") {
+      mountMetronome(view);
       const status = document.createElement("p");
       status.className = "loop-state";
       status.setAttribute("role", "status");
@@ -291,7 +391,7 @@ function mount(definitions) {
         return button;
       });
       pedal.append(banks);
-      stomp.addEventListener("click", () => send("/api/loop", {action: "stomp"}));
+      stomp.addEventListener("click", () => send("/api/loop", {action: current.loop === "count-in" ? "cancel" : "stomp"}));
       view.status = status;
     } else {
       pedal.append(stomp);
@@ -338,6 +438,30 @@ async function refreshAmp() {
   } catch {
     document.getElementById("ampState").textContent = "Amp unavailable";
     document.getElementById("ampSwitch").disabled = true;
+  }
+}
+
+async function refreshTuner() {
+  if (!current?.tuner || tuningRequest) return;
+  tuningRequest = true;
+  try {
+    const data = await request("/api/tuner");
+    const needle = document.getElementById("tunerNeedle");
+    const display = document.getElementById("tunerReading");
+    const reading = data.reading;
+    needle.hidden = !reading;
+    if (reading) {
+      const cents = reading.cents;
+      needle.style.setProperty("left", Math.max(0, Math.min(100, cents + 50)) + "%");
+      const tuning = cents === 0 ? "in tune" : Math.abs(cents) + "¢ " + (cents < 0 ? "flat" : "sharp");
+      display.textContent = reading.note + " · " + tuning + " · " + reading.frequency + " Hz";
+    } else {
+      display.textContent = "Play one string";
+    }
+  } catch {
+    document.getElementById("tunerReading").textContent = "Waiting for guitar input";
+  } finally {
+    tuningRequest = false;
   }
 }
 
@@ -398,6 +522,10 @@ async function refreshDiagnostics(mark = false) {
 function render(data) {
   current = data;
   showConnection(data);
+  const tuner = document.getElementById("tunerToggle");
+  tuner.disabled = !data.connected;
+  tuner.setAttribute("aria-pressed", String(data.tuner));
+  document.getElementById("tunerPanel").hidden = !data.tuner;
   for (const [name, view] of views) {
     const settings = data.pedals[name];
     for (const [key, knobView] of view.controls) {
@@ -406,23 +534,7 @@ function render(data) {
     }
     view.stomp.disabled = false;
     if (name === "looper") {
-      const [status, next] = loopLabels[data.loop];
-      const caption = "Bank " + data.bank + " · " + status;
-      if (view.status.textContent !== caption) view.status.textContent = caption;
-      view.legend.textContent = next;
-      view.stomp.setAttribute("aria-label", next);
-      view.pedal.dataset.on = String(["recording", "playing", "overdub"].includes(data.loop));
-      view.stomp.disabled = !data.connected;
-      view.stop.disabled = !data.connected || ["empty", "stopped"].includes(data.loop);
-      view.save.disabled = !data.connected || ["empty", "recording", "overdub"].includes(data.loop);
-      view.clear.disabled = !data.connected || data.loop === "empty";
-      for (const [index, button] of view.banks.entries()) {
-        const filled = data.banks[index] > 0;
-        button.dataset.filled = String(filled);
-        button.setAttribute("aria-pressed", String(index + 1 === data.bank));
-        button.setAttribute("aria-label", "Bank " + (index + 1) + ", " + (filled ? data.banks[index] + " seconds" : "empty"));
-        button.disabled = !data.connected || !["empty", "stopped"].includes(data.loop);
-      }
+      showLooper(view, data);
     } else {
       view.legend.textContent = settings.on ? "On" : "Bypassed";
       view.stomp.setAttribute("aria-label", view.name + " footswitch");
@@ -432,6 +544,7 @@ function render(data) {
   }
   for (const id of ["allOff", "recall", "save"]) document.getElementById(id).disabled = false;
   showToneButtons();
+  followCount();
 }
 
 for (const [id, route, text] of [
@@ -461,9 +574,11 @@ async function start() {
     mountAmp();
     document.getElementById("diagnostics").addEventListener("toggle", () => refreshDiagnostics());
     document.getElementById("markDropout").addEventListener("click", () => refreshDiagnostics(true));
+    document.getElementById("tunerToggle").addEventListener("click", () => send("/api/tuner", {enabled: !current.tuner}));
     await Promise.all([refresh(), refreshAmp()]);
     setInterval(() => { refresh(); refreshAmp(); }, 2400);
     setInterval(() => refreshDiagnostics(), 4000);
+    setInterval(refreshTuner, 250);
   } catch (error) {
     report(error);
   }

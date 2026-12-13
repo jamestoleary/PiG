@@ -25,7 +25,7 @@ gcc -std=c11 -Wall -Wextra -Werror -O3 -fPIC -shared -I"$include" "$source_dir/d
 gcc -std=c11 -Wall -Wextra -Werror -O3 -fPIC -shared -I"$include" "$source_dir/amp/pig_amp.c" -lm -o "$scratch/pig_amp.so"
 python3 "$source_dir/amp/make_amp.py" "$scratch"
 python3 "$source_dir/make_graph.py" "$capture" "$playback" "$scratch/audio.conf" "$app/amp/british-cab.wav"
-python3 -m py_compile "$source_dir/"{dashboard,diagnostics,loop_store,make_graph,wait_audio}.py "$source_dir/amp/"{amp_control,make_amp}.py
+python3 -m py_compile "$source_dir/"{dashboard,diagnostics,loop_store,make_graph,tuner,wait_audio}.py "$source_dir/amp/"{amp_control,make_amp}.py
 
 for service in pig-pedal.service pig-amp.service pig-pedal-audio.service; do
   if systemctl --user is-active --quiet "$service"; then systemctl --user stop "$service"; fi
@@ -34,7 +34,7 @@ if systemctl --user is-enabled --quiet pig-amp.service; then
   systemctl --user disable pig-amp.service
 fi
 mkdir -p "$app/amp" "$units"
-install -m 0644 "$source_dir/"{dashboard.py,diagnostics.py,loop_store.py,wait_audio.py,board.json,index.html,style.css,app.js} "$app/"
+install -m 0644 "$source_dir/"{dashboard.py,diagnostics.py,loop_store.py,tuner.py,wait_audio.py,board.json,index.html,style.css,app.js} "$app/"
 install -m 0644 "$scratch/"{audio.conf,pig_stage.so,pig_amp.so} "$scratch/packages/usr/lib/ladspa/flanger_1191.so" "$app/"
 install -m 0644 "$source_dir/amp/amp_control.py" "$scratch/british-cab.wav" "$app/amp/"
 install -m 0644 "$source_dir/services/"*.service "$units/"

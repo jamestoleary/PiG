@@ -8,8 +8,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from amp.amp_control import Amp
-from loop_store import COUNT, RATE, LoopStore
+from loop_store import COUNT, RATE, LoopStore, write_file
 from diagnostics import Diagnostics
+from tuner import detect
 
 ROOT = Path(__file__).resolve().parent
 PRESET = ROOT / "board-preset.json"
@@ -24,7 +25,8 @@ FILES = {
     "/app.js": ("app.js", "text/javascript"),
     "/board.json": ("board.json", "application/json"),
 }
-LOOP_MODES = ("empty", "recording", "playing", "overdub", "stopped")
+LOOP_CODES = {"empty": 0, "recording": 1, "playing": 2, "overdub": 3, "stopped": 4, "count-in": 6}
+TEMPO = ROOT / "tempo.json"
 PITCH_STEPS = (-24, -12, -7, -5, -2, 0, 2, 5, 7, 12, 24)
 
 
@@ -110,14 +112,23 @@ class Board:
         self.loop_mode = "empty"
         self.loops = LoopStore()
         self.bank = self.loops.selected()
+        self.bpm = 120
+        self.metronome = False
+        self.tuner = False
+        try:
+            self.bpm = tempo_controls(json.loads(TEMPO.read_text())).get("bpm", self.bpm)
+        except (OSError, ValueError):
+            pass
         try:
             saved = json.loads(HANDOFF.read_text())
             node, _ = inspect()
-            if saved["node"] == node and saved["serial"] == self.serial(node) and saved["loop"] in LOOP_MODES:
+            if saved["node"] == node and saved["serial"] == self.serial(node) and saved["loop"] in LOOP_CODES:
                 self.settings = default_board()
                 for name, values in saved["pedals"].items():
                     self.settings[name].update(validate(name, values))
                 self.node, self.loop_mode = node, saved["loop"]
+                self.metronome = saved.get("metronome") is True
+                self.tuner = saved.get("tuner") is True
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             pass
 
@@ -130,11 +141,11 @@ class Board:
         temporary = HANDOFF.with_suffix(".tmp")
         temporary.write_text(json.dumps({
             "node": self.node, "serial": self.serial(self.node),
-            "pedals": self.settings, "loop": self.loop_mode,
+            "pedals": self.settings, "loop": self.loop_mode, "metronome": self.metronome, "tuner": self.tuner,
         }))
         temporary.replace(HANDOFF)
 
-    def apply(self, settings, transport, node, bank):
+    def apply(self, settings, transport, node, bank, bpm, metronome, tuner):
         drive = settings["overdrive"]
         flange = settings["flanger"]
         controls = {
@@ -163,20 +174,41 @@ class Board:
                 controls[f"{name}:{letter}"] = value
         controls["looper:Transport"] = transport
         controls["looper:Bank"] = bank
+        controls["looper:BPM"] = bpm
+        controls["looper:Metronome"] = float(metronome)
+        controls["tuner:Enabled"] = float(tuner)
         payload = " ".join(f'"{key}" {value:.5f}' for key, value in controls.items())
         command("pw-cli", "set-param", node, "Props", f"{{ params = [ {payload} ] }}")
 
-    def sync(self, edit=None, transport=None, bank=None):
+    def progress(self):
+        beat = 0
+        if self.loop_mode == "count-in":
+            try:
+                active, actual, count = self.loops.feedback()
+                if active == self.bank and actual == LOOP_CODES["recording"]:
+                    self.loop_mode = "recording"
+                elif active == self.bank and actual == LOOP_CODES["count-in"]:
+                    beat = count
+            except OSError:
+                pass
+        return {"loop": self.loop_mode, "count_in": beat}
+
+    def sync(self, edit=None, transport=None, bank=None, tempo=None, tuner=None):
         try:
             node, connected = inspect()
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            if edit or transport or bank is not None:
+            if edit or transport or bank is not None or tempo or tuner is not None:
                 raise
             return self.state(False)
         changed = node != self.node
         selected = self.bank if bank is None else bank
         lengths = self.loops.lengths()
+        if not changed:
+            self.progress()
         settings, loop_mode = self.settings, self.loop_mode
+        bpm = tempo.get("bpm", self.bpm) if tempo else self.bpm
+        metronome = tempo.get("metronome", self.metronome) if tempo else self.metronome
+        tuning = self.tuner if tuner is None else tuner
         if changed or selected != self.bank:
             loop_mode = "stopped" if lengths[selected] else "empty"
         if selected != self.bank and not changed and self.loop_mode not in ("stopped", "empty"):
@@ -187,32 +219,34 @@ class Board:
             settings = read_board(PRESET)
         elif edit == "bypass":
             settings = {name: {**values, "on": False} for name, values in settings.items()}
-            if loop_mode != "empty":
-                loop_mode = "stopped"
+            loop_mode = "stopped" if lengths[selected] else "empty"
         elif edit:
             name, patch = edit
             settings = {**settings, name: {**settings[name], **patch}}
         if transport:
             if transport == "clear":
                 loop_mode = "empty"
+            elif transport == "cancel":
+                if loop_mode != "count-in":
+                    raise ValueError("The count-in has finished. Use Stop if you want to end recording.")
+                loop_mode = "empty"
             elif transport == "stop":
-                if loop_mode != "empty":
-                    loop_mode = "stopped"
+                loop_mode = "stopped" if lengths[selected] else "empty"
             elif transport == "save":
-                if loop_mode in ("recording", "overdub"):
+                if loop_mode in ("count-in", "recording", "overdub"):
                     raise ValueError("Stop recording or overdubbing before saving.")
                 self.loops.save(selected)
             else:
                 loop_mode = {
-                    "empty": "recording", "recording": "playing", "stopped": "playing",
+                    "empty": "count-in", "count-in": "empty", "recording": "playing", "stopped": "playing",
                     "playing": "overdub", "overdub": "playing",
                 }[loop_mode]
-                if loop_mode == "recording":
+                if loop_mode == "count-in":
                     self.loops.prepare(selected)
-        if changed or edit or transport or selected != self.bank:
-            code = 5 if transport == "clear" else LOOP_MODES.index(loop_mode)
+        if changed or edit or transport or selected != self.bank or tempo or tuner is not None:
+            code = 5 if transport == "clear" else LOOP_CODES[loop_mode]
             previous_mode = self.loop_mode
-            self.apply(settings, code, node, selected)
+            self.apply(settings, code, node, selected, bpm, metronome, tuning)
             if connected and (transport or selected != self.bank or (edit == "bypass" and previous_mode != loop_mode)):
                 self.loops.wait(selected, code)
             if transport in ("clear", "stop") or (previous_mode in ("recording", "overdub") and loop_mode in ("playing", "stopped") and connected):
@@ -221,6 +255,10 @@ class Board:
                 self.loops.select(selected)
                 self.bank = selected
             self.node, self.settings, self.loop_mode = node, settings, loop_mode
+            if bpm != self.bpm:
+                write_file(TEMPO, json.dumps({"bpm": bpm}).encode())
+            self.bpm, self.metronome = bpm, metronome
+            self.tuner = tuning
             self.save_runtime()
         return self.state(connected)
 
@@ -229,12 +267,26 @@ class Board:
             banks = [round(length / RATE, 2) for length in self.loops.lengths()]
         except (OSError, ValueError):
             banks = [0.0] * COUNT
-        return {"pedals": self.settings, "loop": self.loop_mode, "bank": self.bank + 1, "banks": banks, "connected": connected, "saved": PRESET.exists()}
+        return {
+            "pedals": self.settings, **self.progress(), "bank": self.bank + 1, "banks": banks,
+            "connected": connected, "saved": PRESET.exists(), "bpm": self.bpm, "metronome": self.metronome,
+            "tuner": self.tuner,
+        }
 
     def save(self):
         temporary = PRESET.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.settings))
         temporary.replace(PRESET)
+
+
+def tempo_controls(value):
+    if not isinstance(value, dict) or not value or value.keys() - {"bpm", "metronome"}:
+        raise ValueError("Choose a tempo or toggle the metronome.")
+    if "bpm" in value and (type(value["bpm"]) is not int or not 40 <= value["bpm"] <= 240):
+        raise ValueError("Enter a whole-number tempo from 40 to 240 BPM.")
+    if "metronome" in value and type(value["metronome"]) is not bool:
+        raise ValueError("The metronome is either on or off.")
+    return value
 
 
 board = Board()
@@ -271,6 +323,18 @@ class Handler(BaseHTTPRequestHandler):
             self.control()
         elif self.path == "/api/amp":
             self.amp_control()
+        elif self.path == "/api/transport":
+            with board.lock:
+                progress = board.progress()
+            self.reply(200, progress)
+        elif self.path == "/api/tuner":
+            with board.lock:
+                enabled = board.tuner
+                try:
+                    audio = board.loops.tuning_audio() if enabled else ()
+                except OSError:
+                    audio = ()
+            self.reply(200, {"enabled": enabled, "reading": detect(audio)})
         elif self.path == "/api/diagnostics":
             self.reply(200, diagnostics.status())
         else:
@@ -291,10 +355,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.amp_control(payload, update=True)
             elif self.path == "/api/diagnostics/mark":
                 self.reply(200, diagnostics.status(mark=True))
+            elif self.path == "/api/tempo":
+                self.control(tempo=tempo_controls(payload))
+            elif self.path == "/api/tuner":
+                if not isinstance(payload, dict) or payload.keys() != {"enabled"} or type(payload["enabled"]) is not bool:
+                    raise ValueError("Toggle the tuner on or off.")
+                self.control(tuner=payload["enabled"])
             elif self.path.startswith("/api/pedal/"):
                 name = self.path.removeprefix("/api/pedal/")
                 self.control(edit=(name, validate(name, payload)))
-            elif self.path == "/api/loop" and isinstance(payload, dict) and payload.get("action") in ("stomp", "stop", "clear", "save"):
+            elif self.path == "/api/loop" and isinstance(payload, dict) and payload.get("action") in ("stomp", "stop", "cancel", "clear", "save"):
                 self.control(transport=payload["action"])
             elif self.path == "/api/bank" and isinstance(payload, dict):
                 bank = payload.get("bank")
@@ -316,10 +386,10 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError, subprocess.SubprocessError):
             self.reply(503, {"error": "The amp is temporarily unavailable. Check the Scarlett connection."})
 
-    def control(self, edit=None, transport=None, save=False, bank=None):
+    def control(self, edit=None, transport=None, save=False, bank=None, tempo=None, tuner=None):
         try:
             with board.lock:
-                response = board.sync(edit, transport, bank)
+                response = board.sync(edit, transport, bank, tempo, tuner)
                 if save:
                     board.save()
                     response["saved"] = True

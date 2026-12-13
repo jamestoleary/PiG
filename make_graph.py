@@ -20,13 +20,18 @@ def link(output, target):
 
 def stage(name, mode, incoming, a, b, c):
     label = "pig_looper" if name == "looper" else "pig_stage"
-    add(name, label, {"Mode": mode, "Enabled": 0, "A": a, "B": b, "C": c, "Transport": 0, "Bank": 0}, "pig_stage")
+    controls = {"Mode": mode, "Enabled": 0, "A": a, "B": b, "C": c, "Transport": 0, "Bank": 0}
+    if name == "looper":
+        controls.update(BPM=120, Metronome=0)
+    add(name, label, controls, "pig_stage")
     link(incoming, name + ":Input")
     return name + ":Output"
 
 
+add("tuner", "pig_tuner", {"Mode": 8, "Enabled": 0}, "pig_stage")
 add("pitch", "pig_stage", {"Mode": 7, "Enabled": 0, "A": 12, "B": 0.65}, "pig_stage")
 add("drive_in", "copy")
+link("tuner:Output", "pitch:Input")
 link("pitch:Output", "drive_in:In")
 add("drive_cut", "bq_highpass", {"Freq": 75, "Q": 0.707})
 add("magnitude", "abs")
@@ -75,12 +80,16 @@ nodes[-1]["config"] = {"filename": cabinet, "blocksize": 64}
 add("amp_master", "linear", {"Mult": 1, "Add": 0})
 add("amp_limit", "clamp", {"Min": -0.92, "Max": 0.92})
 add("amp_mix", "mixer", {"Gain 1": 1, "Gain 2": 0})
+add("monitor", "mixer")
+add("monitor_limit", "clamp", {"Min": -0.98, "Max": 0.98})
 for start, end in (
     (output, "amp_in:In"), ("amp_in:Out", "amp_mix:In 1"), ("amp_in:Out", "amp_preamp:Input"),
     ("amp_preamp:Output", "amp_bass:In"), ("amp_bass:Out", "amp_mid:In"),
     ("amp_mid:Out", "amp_treble:In"), ("amp_treble:Out", "amp_cab:In"),
     ("amp_cab:Out", "amp_master:In"), ("amp_master:Out", "amp_limit:In"),
     ("amp_limit:Out", "amp_mix:In 2"),
+    ("amp_mix:Out", "monitor:In 1"), ("looper:Click", "monitor:In 2"),
+    ("monitor:Out", "monitor_limit:In"),
 ):
     link(start, end)
 args = {
@@ -90,12 +99,12 @@ args = {
     "audio.rate": 48000,
     "audio.channels": 1,
     "audio.position": ["MONO"],
-    "filter.graph": {"nodes": nodes, "links": links, "inputs": ["pitch:Input"], "outputs": ["amp_mix:Out"]},
+    "filter.graph": {"nodes": nodes, "links": links, "inputs": ["tuner:Input"], "outputs": ["monitor_limit:Out"]},
 }
 for stream, target in (("capture", capture), ("playback", playback)):
     args[stream + ".props"] = {
         "target.object": target, "node.name": ("input" if stream == "capture" else "output") + "." + node_name,
-        "node.autoconnect": True, "node.dont-fallback": True,
+        "node.autoconnect": True, "node.dont-fallback": True, "node.linger": True,
     }
 args["playback.props"]["node.force-quantum"] = 320
 config = {

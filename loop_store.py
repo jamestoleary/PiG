@@ -10,9 +10,11 @@ DIRECTORY = ROOT / "loops"
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"]) / "pig-loop-banks"
 COUNT, RATE = 10, 48000
 FRAMES = RATE * 30
-HEADER = struct.Struct("<12I")
+HEADER = struct.Struct("<13I")
 WORD = struct.Struct("<I")
-SIZE = HEADER.size + COUNT * FRAMES * WORD.size
+TUNER_HEAD = HEADER.size + COUNT * FRAMES * WORD.size
+TUNER_FRAMES = 2048
+SIZE = TUNER_HEAD + WORD.size + TUNER_FRAMES * WORD.size
 NO_BANK = 0xFFFFFFFF
 
 
@@ -56,7 +58,7 @@ def initialize():
             runtime.seek(offset(index))
             runtime.write(samples)
         runtime.seek(0)
-        runtime.write(HEADER.pack(*lengths, NO_BANK, 0))
+        runtime.write(HEADER.pack(*lengths, NO_BANK, 0, 0))
     temporary.replace(RUNTIME)
 
 
@@ -104,7 +106,7 @@ class LoopStore:
 
     def wait(self, index, mode):
         for _ in range(32):
-            if self.metadata()[COUNT:] == (index, mode):
+            if self.metadata()[COUNT:COUNT + 2] == (index, mode):
                 return
             time.sleep(0.025)
         raise RuntimeError("The looper is waiting for an active Scarlett connection.")
@@ -115,6 +117,23 @@ class LoopStore:
             raise RuntimeError("The looper returned an invalid loop length.")
         start = offset(index)
         write_file(bank_path(index), self.open()[start:start + length * WORD.size])
+
+    def feedback(self):
+        return self.metadata()[COUNT:]
+
+    def tuning_audio(self, count=1024):
+        memory = self.open()
+        head = WORD.unpack_from(memory, TUNER_HEAD)[0]
+        if head < count:
+            return ()
+        start = (head - count) % TUNER_FRAMES
+        available = min(count, TUNER_FRAMES - start)
+        base = TUNER_HEAD + WORD.size
+        values = struct.unpack_from(f"<{available}f", memory, base + WORD.size * start)
+        if available < count:
+            values += struct.unpack_from(f"<{count - available}f", memory, base)
+        later = WORD.unpack_from(memory, TUNER_HEAD)[0]
+        return values if head <= later <= head + TUNER_FRAMES - count else ()
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["prepare"]:

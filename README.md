@@ -9,7 +9,9 @@ PiG runs a guitar pedalboard and browser dashboard on a Raspberry Pi 3 Model B. 
 - The **British Crunch** head adds a modeled amp and cabinet. Adjust **Master** to compare amp on and bypass at similar loudness. Its starting level was set with a reference signal.
 - The pedal cards follow signal order. The optional amplifier runs in the same PipeWire graph and processes the board output, so you can compare amp settings on a recorded phrase without routing it through another audio stream.
 - **Octave / Pitch** offers five intervals above and below the played note, from two semitones to two octaves. Use **Mix** to blend the shifted voice with the guitar. The shifted voice uses short delay windows. The bypass and unison paths pass the guitar through directly.
+- On an empty loop bank, **Record** plays four count-in clicks and starts recording on the next beat. Enter a whole-number tempo from 40 to 240 BPM or use **Tap tempo**. **Metronome** turns the ongoing click on or off. The click is heard in the monitor output and stays out of the recorded loop.
 - Stop a loop before switching banks. The round switch cycles through record, play, and overdub. Completing a recording or stopping saves the bank. **Save** also saves explicitly. Each bank holds up to 30 seconds.
+- Open **Tuner** and play one string at a time. It reads the guitar before the effects and shows the closest note and cents flat or sharp, using A4 = 440 Hz.
 - Open **Diagnostics** for free SD space, temperature, CPU usage, playback errors, power flags, and the PipeWire block duration. Block duration is one processing interval. It differs from measured guitar-to-headphone latency. **Mark dropout** saves a snapshot alongside the time you heard a glitch.
 
 ## Connect the dashboard
@@ -35,6 +37,7 @@ On PiG installations with the local-network HTTP proxy enabled, open [pig.local]
 | [app.js](app.js) | Artist tone recipes, knobs, footswitches, banks, and diagnostics UI |
 | [dashboard.py](dashboard.py) | HTTP routes and live controls |
 | [loop_store.py](loop_store.py) | Saved banks and shared audio buffers |
+| [tuner.py](tuner.py) | Note and cents detection from the input monitor tap |
 | [diagnostics.py](diagnostics.py) | Audio, CPU, thermal, power, and storage readings |
 
 The flanger uses the SWH LADSPA plugin packaged by Debian. The installer fetches the Debian build and LADSPA headers. The cabinet response is generated from a modeled speaker EQ.
@@ -53,6 +56,7 @@ To run the page smoke tests with Node.js:
 
 ```sh
 node tests/check_page.cjs
+python3 -m unittest discover -s tests -p test_tuner.py
 ```
 
-The [audio probe](tests/probe.c) exercises recording, playback, overdubbing, stopping, clearing, switching between two banks, and the delay timing using synthetic input.
+The [audio probe](tests/probe.c) exercises count-in and metronome isolation, recording, playback, overdubbing, stopping, clearing, switching between two banks, and the delay timing using synthetic input.

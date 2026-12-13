@@ -10,5 +10,6 @@ settings.json
 board-preset.json
 board-live.json
 diagnostics-marks.json
+tempo.json
 audio.conf
 amp.conf

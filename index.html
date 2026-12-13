@@ -15,6 +15,7 @@
         <p id="connection" class="connection" role="status">Waiting for Scarlett</p>
       </div>
       <div class="actions" aria-label="Board controls">
+        <button id="tunerToggle" aria-pressed="false" disabled>Tuner</button>
         <button id="allOff" disabled>Bypass all</button>
         <button id="recall" disabled>Recall board</button>
         <button id="save" disabled>Save board</button>
@@ -38,6 +39,11 @@
         <button id="ampSwitch" class="stomp" type="button" aria-pressed="false" disabled><span class="switch-cap" aria-hidden="true"></span><span id="ampState">Amp bypassed</span></button>
       </div>
       <div id="ampKnobs" class="knobs"></div>
+    </section>
+    <section id="tunerPanel" class="tuner" aria-labelledby="tunerName" hidden>
+      <div class="tuner-head"><h2 id="tunerName">Tuner</h2><span>A4 = 440 Hz</span></div>
+      <div class="tuner-meter" aria-hidden="true"><span id="tunerNeedle" hidden></span></div>
+      <p id="tunerReading" class="tuner-reading">Play one string</p>
     </section>
     <div id="pedals" class="board" aria-label="Pedals in signal order"></div>
     <details id="diagnostics" class="diagnostics">

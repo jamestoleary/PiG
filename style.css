@@ -30,6 +30,14 @@ button:focus-visible, .dial:has(input:focus-visible) { outline: 3px solid #fff; 
 .amp-head p { margin: .3rem 0 0; color: var(--muted); font-size: .9rem; }
 .amp-head .stomp { width: auto; margin: 0; min-height: 2.7rem; }
 .amp .knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.6rem, 1fr)); }
+.tuner { margin-bottom: 1.45rem; padding: .9rem 1rem; border: 1px solid #53534d; border-radius: .8rem; background: var(--surface); }
+.tuner-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.tuner-head h2 { margin: 0; }
+.tuner-head span { color: var(--muted); font-size: .84rem; }
+.tuner-meter { position: relative; height: .8rem; border-radius: .24rem; margin: .8rem 0; background: linear-gradient(90deg,#614143 0 45%,#536b47 45% 55%,#614143 55%); }
+#tunerNeedle { position: absolute; left: 50%; top: -.15rem; width: .2rem; height: 1.1rem; background: #f3c66d; transform: translateX(-50%); }
+.tuner-reading { margin: .3rem 0; text-align: center; font-weight: 650; }
+#tunerToggle[aria-pressed="true"] { color: #abd697; border-color: #abd697; }
 .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(.86rem, 1.65vw, 1.4rem); }
 .pedal {
   --color: #f3c66d;
@@ -96,6 +104,11 @@ h2 { font-size: clamp(1.28rem, 2.15vw, 1.8rem); line-height: 1; letter-spacing: 
 .transport { display: flex; gap: .35rem; align-items: center; justify-content: center; padding-top: .45rem; }
 .transport button { padding: .35rem .48rem; font-size: .8rem; }
 .loop-state { color: var(--color); margin: .1rem 0 .5rem; text-align: center; font-size: .83rem; }
+.metronome { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .35rem; margin-bottom: .55rem; }
+.metronome button { padding: .38rem .48rem; font-size: .8rem; }
+.metronome button[aria-pressed="true"] { color: var(--color); border-color: var(--color); }
+.metronome label { display: flex; align-items: center; gap: .3rem; font-size: .78rem; }
+.metronome input { width: 3.65rem; padding: .34rem .26rem; color: inherit; background: #242527; border: 1px solid #5c5c60; border-radius: .4rem; font: inherit; }
 .banks { display: grid; grid-template-columns: repeat(5, 1fr); gap: .28rem; margin-top: .55rem; }
 .banks button { min-width: 0; padding: .36rem .12rem; font-size: .8rem; }
 .banks button[data-filled="true"] { border-color: var(--color); }

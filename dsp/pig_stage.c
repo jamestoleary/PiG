@@ -8,17 +8,20 @@
 #include <unistd.h>
 #include <ladspa.h>
 
-enum { IN, OUT, MODE, ENABLED, A, B, C, TRANSPORT, BANK, PORTS };
-enum { DISTORTION = 1, PHASER, CHORUS, TREMOLO, DELAY, LOOPER, PITCH };
-enum { EMPTY, RECORD, PLAY, OVERDUB, STOP, CLEAR };
-enum { BANK_COUNT = 10, LOOP_RATE = 48000, BANK_FRAMES = LOOP_RATE * 30 };
+enum { IN, OUT, MODE, ENABLED, A, B, C, TRANSPORT, BANK, BPM, METRONOME, CLICK, PORTS };
+enum { DISTORTION = 1, PHASER, CHORUS, TREMOLO, DELAY, LOOPER, PITCH, TUNER };
+enum { EMPTY, RECORD, PLAY, OVERDUB, STOP, CLEAR, COUNT_IN };
+enum { BANK_COUNT = 10, LOOP_RATE = 48000, BANK_FRAMES = LOOP_RATE * 30, TUNER_FRAMES = 2048 };
 static const float tau = 6.28318530718f;
 
 typedef struct {
     _Atomic uint32_t lengths[BANK_COUNT];
     _Atomic uint32_t active;
     _Atomic uint32_t transport;
+    _Atomic uint32_t count_in;
     float audio[BANK_COUNT][BANK_FRAMES];
+    _Atomic uint32_t tuner_head;
+    float tuner[TUNER_FRAMES];
 } Banks;
 
 typedef struct {
@@ -26,10 +29,17 @@ typedef struct {
     float *ring;
     unsigned long rate, capacity, head, length;
     unsigned long loop_head;
-    int transport;
+    int transport, command;
     float phase, mix, color, delay, stage[4], last;
     Banks *banks;
     unsigned long bank;
+    unsigned count_in, beat, click_frames;
+    int metronome_running;
+    double beat_phase;
+    float click_phase, click_step, click_level;
+    uint32_t tuner_head;
+    unsigned tuner_fill;
+    float tuner_sum;
 } Stage;
 
 static float clamp(float value, float minimum, float maximum)
@@ -42,7 +52,7 @@ static LADSPA_Handle create(const LADSPA_Descriptor *descriptor, unsigned long r
     Stage *stage = calloc(1, sizeof(*stage));
     if (!stage) return NULL;
     stage->rate = rate;
-    if (descriptor->UniqueID == 64053) {
+    if (descriptor->UniqueID == 64053 || descriptor->UniqueID == 64054) {
         const char *path = getenv("PIG_LOOP_MEM");
         int fd = path && rate == LOOP_RATE ? open(path, O_RDWR) : -1;
         struct stat info;
@@ -136,7 +146,48 @@ static void set_transport(Stage *stage, int transport)
     } else if (stage->transport == RECORD || stage->transport == STOP) {
         stage->loop_head = 0;
     }
+    stage->count_in = 0;
+    if (transport == COUNT_IN) {
+        stage->beat_phase = 1.0;
+        stage->beat = 0;
+        stage->click_frames = 0;
+    }
     stage->transport = transport;
+}
+
+static float metronome_sample(Stage *stage, double step, int enabled)
+{
+    if (!enabled && stage->transport != COUNT_IN) {
+        stage->metronome_running = 0;
+        stage->click_frames = 0;
+        return 0.0f;
+    }
+    if (!stage->metronome_running) {
+        stage->metronome_running = 1;
+        stage->beat_phase = 1.0;
+        stage->beat = 0;
+    }
+    const unsigned duration = stage->rate / 40;
+    if (stage->beat_phase >= 1.0 - 1e-10) {
+        stage->beat_phase -= 1.0;
+        if (stage->transport == COUNT_IN && ++stage->count_in == 5) {
+            set_transport(stage, RECORD);
+        }
+        if (enabled || stage->transport == COUNT_IN) {
+            int accent = stage->beat == 0;
+            stage->click_frames = duration;
+            stage->click_phase = 0.0f;
+            stage->click_step = tau * (accent ? 1500.0f : 1040.0f) / stage->rate;
+            stage->click_level = accent ? 0.115f : 0.075f;
+            stage->beat = (stage->beat + 1) % 4;
+        }
+    }
+    stage->beat_phase += step;
+    if (!stage->click_frames) return 0.0f;
+    float envelope = (float)stage->click_frames-- / duration;
+    float click = stage->click_level * envelope * envelope * envelope * sinf(stage->click_phase);
+    stage->click_phase += stage->click_step;
+    return click;
 }
 
 static float loop_sample(Stage *stage, float input, float level)
@@ -164,6 +215,27 @@ static void run(LADSPA_Handle handle, unsigned long samples)
     const float *input = stage->ports[IN];
     float *output = stage->ports[OUT];
     int mode = (int)*stage->ports[MODE];
+    if (mode == TUNER && stage->banks) {
+        int active = *stage->ports[ENABLED] >= 0.5f;
+        if (!active) {
+            stage->tuner_head = stage->tuner_fill = 0;
+            stage->tuner_sum = 0;
+        }
+        for (unsigned long i = 0; i < samples; i++) {
+            float sample = input[i];
+            output[i] = sample;
+            if (active) {
+                stage->tuner_sum += sample;
+                if (++stage->tuner_fill == 8) {
+                    stage->banks->tuner[stage->tuner_head++ % TUNER_FRAMES] = stage->tuner_sum * 0.125f;
+                    stage->tuner_fill = 0;
+                    stage->tuner_sum = 0;
+                }
+            }
+        }
+        atomic_store(&stage->banks->tuner_head, stage->tuner_head);
+        return;
+    }
     float a = *stage->ports[A], b = *stage->ports[B], c = *stage->ports[C];
     float enabled = *stage->ports[ENABLED] >= 0.5f ? 1.0f : 0.0f;
     float fade = fminf(1.0f, 180.0f / stage->rate);
@@ -171,6 +243,8 @@ static void run(LADSPA_Handle handle, unsigned long samples)
     unsigned long ring_size = stage->rate * 2;
     float pitch_span = 0.024f * stage->rate;
     float pitch_step = mode == PITCH ? (1.0f - exp2f(a / 12.0f)) / pitch_span : 0.0f;
+    double beat_step = 0.0;
+    int metronome_on = 0;
     if (mode == LOOPER && stage->banks) {
         unsigned long bank = (unsigned long)clamp(*stage->ports[BANK], 0, BANK_COUNT - 1);
         if (bank != stage->bank) {
@@ -179,8 +253,15 @@ static void run(LADSPA_Handle handle, unsigned long samples)
             stage->length = atomic_load(&stage->banks->lengths[bank]);
             stage->loop_head = 0;
             stage->transport = EMPTY;
+            stage->command = -1;
         }
-        set_transport(stage, (int)*stage->ports[TRANSPORT]);
+        int requested = (int)*stage->ports[TRANSPORT];
+        if (requested != stage->command) {
+            stage->command = requested;
+            set_transport(stage, requested);
+        }
+        beat_step = clamp(*stage->ports[BPM], 40, 240) / (60.0 * stage->rate);
+        metronome_on = *stage->ports[METRONOME] >= 0.5f;
     }
     for (unsigned long i = 0; i < samples; i++) {
         float dry = input[i], wet = dry;
@@ -218,6 +299,7 @@ static void run(LADSPA_Handle handle, unsigned long samples)
             break;
         }
         case LOOPER:
+            if (stage->banks) stage->ports[CLICK][i] = metronome_sample(stage, beat_step, metronome_on);
             output[i] = stage->banks ? loop_sample(stage, dry, a) : dry;
             continue;
         case PITCH:
@@ -234,6 +316,7 @@ static void run(LADSPA_Handle handle, unsigned long samples)
         atomic_store(&stage->banks->lengths[stage->bank], stage->length);
         atomic_store(&stage->banks->active, stage->bank);
         atomic_store(&stage->banks->transport, stage->transport);
+        atomic_store(&stage->banks->count_in, stage->count_in);
     }
 }
 
@@ -254,20 +337,26 @@ static const LADSPA_PortDescriptor port_types[PORTS] = {
     LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
     LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
     LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
-    LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL
+    LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
+    LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
+    LADSPA_PORT_INPUT | LADSPA_PORT_CONTROL,
+    LADSPA_PORT_OUTPUT | LADSPA_PORT_AUDIO
 };
 static const char *port_names[PORTS] = {
-    "Input", "Output", "Mode", "Enabled", "A", "B", "C", "Transport", "Bank"
+    "Input", "Output", "Mode", "Enabled", "A", "B", "C", "Transport", "Bank",
+    "BPM", "Metronome", "Click"
 };
 #define BOUNDED (LADSPA_HINT_BOUNDED_BELOW | LADSPA_HINT_BOUNDED_ABOVE)
 static const LADSPA_PortRangeHint hints[PORTS] = {
-    [MODE] = {BOUNDED | LADSPA_HINT_INTEGER, 1, 7},
+    [MODE] = {BOUNDED | LADSPA_HINT_INTEGER, 1, 8},
     [ENABLED] = {BOUNDED | LADSPA_HINT_TOGGLED, 0, 1},
     [A] = {BOUNDED, -24, 1200},
     [B] = {BOUNDED, 0, 12000},
     [C] = {BOUNDED, 0, 3},
-    [TRANSPORT] = {BOUNDED | LADSPA_HINT_INTEGER, 0, 5},
+    [TRANSPORT] = {BOUNDED | LADSPA_HINT_INTEGER, 0, 6},
     [BANK] = {BOUNDED | LADSPA_HINT_INTEGER, 0, 9},
+    [BPM] = {BOUNDED | LADSPA_HINT_INTEGER, 40, 240},
+    [METRONOME] = {BOUNDED | LADSPA_HINT_TOGGLED, 0, 1},
 };
 static const LADSPA_Descriptor descriptor = {
     .UniqueID = 64051,
@@ -276,7 +365,7 @@ static const LADSPA_Descriptor descriptor = {
     .Name = "PiG Pedal Stage",
     .Maker = "PiG",
     .Copyright = "None",
-    .PortCount = PORTS,
+    .PortCount = BPM,
     .PortDescriptors = port_types,
     .PortNames = port_names,
     .PortRangeHints = hints,
@@ -303,8 +392,26 @@ static const LADSPA_Descriptor looper = {
     .cleanup = destroy,
 };
 
+static const LADSPA_Descriptor tuner = {
+    .UniqueID = 64054,
+    .Label = "pig_tuner",
+    .Properties = LADSPA_PROPERTY_HARD_RT_CAPABLE,
+    .Name = "PiG Tuner Tap",
+    .Maker = "PiG",
+    .Copyright = "None",
+    .PortCount = BPM,
+    .PortDescriptors = port_types,
+    .PortNames = port_names,
+    .PortRangeHints = hints,
+    .instantiate = create,
+    .connect_port = connect,
+    .run = run,
+    .cleanup = destroy,
+};
+
 const LADSPA_Descriptor *ladspa_descriptor(unsigned long index)
 {
     if (index == 0) return &descriptor;
-    return index == 1 ? &looper : NULL;
+    if (index == 1) return &looper;
+    return index == 2 ? &tuner : NULL;
 }

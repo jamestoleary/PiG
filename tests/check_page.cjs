@@ -32,14 +32,19 @@ async function run() {
   const state = {
     connected: true,
     loop: "empty",
+    count_in: 0,
+    bpm: 120,
+    metronome: false,
+    tuner: false,
     bank: 1,
     banks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     pedals: Object.fromEntries(Object.entries(defs).map(([pedal, {controls}]) => [
       pedal, {on: false, ...Object.fromEntries(Object.entries(controls).map(([key, def]) => [key, def[4]]))},
     ])),
   };
-  const ids = Object.fromEntries(["message", "connection", "pedals", "tones", "returnTone", "allOff", "recall", "save", "ampKnobs", "ampSwitch", "ampState", "diagnostics", "markDropout", "metrics", "diagnosticMessage", "dropoutMarks"].map(id => [id, new Element("div")]));
+  const ids = Object.fromEntries(["message", "connection", "pedals", "tones", "returnTone", "allOff", "recall", "save", "ampKnobs", "ampSwitch", "ampState", "diagnostics", "markDropout", "metrics", "diagnosticMessage", "dropoutMarks", "tunerToggle", "tunerPanel", "tunerNeedle", "tunerReading"].map(id => [id, new Element("div")]));
   const seen = [];
+  let tapTime = 0;
   const amp = {ready: true, settings: {on: false, gain: 4, bass: 0, mid: 0, treble: 0, master: -6}};
   const context = {
     document: {
@@ -55,6 +60,12 @@ async function run() {
       }
       if (route === "/api/bank") {
         state.bank = JSON.parse(options.body).bank;
+      }
+      if (route === "/api/tempo") Object.assign(state, JSON.parse(options.body));
+      if (route === "/api/tuner" && options?.body) state.tuner = JSON.parse(options.body).enabled;
+      if (route === "/api/loop" && options?.body) state.loop = "count-in";
+      if (route === "/api/transport") {
+        return {ok: true, json: async () => ({loop:"recording", count_in: 0})};
       }
       if (route.startsWith("/api/diagnostics")) {
         const sample = {cpu: 12, temperature: 52, total: 256, free: 128, power: 0, block_ms: 8, quantum: 384, dsp_percent: 10, new_errors: 2};
@@ -75,6 +86,7 @@ async function run() {
       return {ok: true, json: async () => route === "/board.json" ? defs : state};
     },
     setTimeout, clearTimeout, setInterval() {},
+    performance: {now: () => tapTime},
   };
   vm.runInNewContext(script, context);
   await new Promise(resolve => setImmediate(resolve));
@@ -124,6 +136,29 @@ async function run() {
   banks[1].handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(banks[1].attrs["aria-pressed"], "true");
+  const tempo = looper.children.find(element => element.className === "metronome").children;
+  tempo[0].handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(tempo[0].attrs["aria-pressed"], "true");
+  const bpm = tempo[2].children[0];
+  bpm.value = "98";
+  bpm.handlers.change();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.bpm, 98);
+  tempo[1].handlers.click();
+  tapTime += 500;
+  tempo[1].handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.bpm, 120);
+  const record = looper.children.find(element => element.className === "stomp");
+  record.handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(record.attrs["aria-label"], "Cancel count-in");
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(record.attrs["aria-label"], "Play loop");
+  ids.tunerToggle.handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ids.tunerPanel.hidden, false);
   ids.diagnostics.open = true;
   ids.diagnostics.handlers.toggle();
   await new Promise(resolve => setImmediate(resolve));
@@ -131,6 +166,6 @@ async function run() {
   ids.markDropout.handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ids.diagnosticMessage.textContent, "Dropout marked.");
-  console.log("All nine pedals, pitch controls, five tone presets, amp bypass, ten banks, and diagnostics initialized and responded.");
+  console.log("Dashboard controls passed, including count-in, tap tempo, manual BPM, and tuner.");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
