@@ -162,7 +162,12 @@ class Board:
         command("pw-cli", "set-param", node, "Props", f"{{ params = [ {payload} ] }}")
 
     def sync(self, edit=None, transport=None, bank=None):
-        node, connected = inspect()
+        try:
+            node, connected = inspect()
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            if edit or transport or bank is not None:
+                raise
+            return self.state(False)
         changed = node != self.node
         selected = self.bank if bank is None else bank
         lengths = self.loops.lengths()
@@ -212,8 +217,14 @@ class Board:
                 self.bank = selected
             self.node, self.settings, self.loop_mode = node, settings, loop_mode
             self.save_runtime()
-        banks = [round(length / RATE, 2) for length in self.loops.lengths()]
-        return {"pedals": settings, "loop": loop_mode, "bank": self.bank + 1, "banks": banks, "connected": connected, "saved": PRESET.exists()}
+        return self.state(connected)
+
+    def state(self, connected):
+        try:
+            banks = [round(length / RATE, 2) for length in self.loops.lengths()]
+        except (OSError, ValueError):
+            banks = [0.0] * COUNT
+        return {"pedals": self.settings, "loop": self.loop_mode, "bank": self.bank + 1, "banks": banks, "connected": connected, "saved": PRESET.exists()}
 
     def save(self):
         temporary = PRESET.with_suffix(".tmp")

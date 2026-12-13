@@ -1,7 +1,6 @@
 [Unit]
 Description=PiG guitar effects dashboard
-Requires=pig-pedal-audio.service
-After=pig-pedal-audio.service
+Wants=pig-pedal-audio.service
 
 [Service]
 Type=exec
