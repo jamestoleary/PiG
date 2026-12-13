@@ -45,6 +45,8 @@ let debounce;
 let writes = 0;
 let countTimer;
 let tuningRequest = false;
+let tuningEstimate;
+const tunerNotes = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 
 async function request(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -441,25 +443,64 @@ async function refreshAmp() {
   }
 }
 
+function showTuning(reading, now) {
+  const needle = document.getElementById("tunerNeedle");
+  const display = document.getElementById("tunerReading");
+  const recent = tuningEstimate && now - tuningEstimate.at < 650;
+  if (!reading) {
+    if (!recent) {
+      tuningEstimate = undefined;
+      needle.hidden = true;
+      display.textContent = "Play one string";
+      display.dataset.inTune = "false";
+    }
+    return;
+  }
+  const relative = reading.cents / 100;
+  const note = Math.round(69 + 12 * Math.log2(reading.frequency / 440) - relative);
+  const pitch = note + relative;
+  if (!recent) {
+    tuningEstimate = {pitch, note, at: now};
+  } else {
+    const difference = pitch - tuningEstimate.pitch;
+    if (Math.abs(difference) > 1.5) {
+      // A single harmonic or stray note should not move the display.
+      const candidate = tuningEstimate.candidate;
+      if (!candidate || now - candidate.at > 450 || Math.abs(pitch - candidate.pitch) > 0.45) {
+        tuningEstimate.candidate = {pitch, at: now};
+        return;
+      }
+      tuningEstimate = {pitch, note, at: now};
+    } else {
+      const timeConstant = Math.abs(difference) > 0.25 ? 160 : 300;
+      const weight = 1 - Math.exp(-(now - tuningEstimate.at) / timeConstant);
+      tuningEstimate.pitch += difference * weight;
+      tuningEstimate.at = now;
+      tuningEstimate.candidate = undefined;
+      if (Math.abs(tuningEstimate.pitch - tuningEstimate.note) > 0.55) {
+        tuningEstimate.note = Math.round(tuningEstimate.pitch);
+      }
+    }
+  }
+  const cents = Math.round(100 * (tuningEstimate.pitch - tuningEstimate.note));
+  const frequency = (440 * 2 ** ((tuningEstimate.pitch - 69) / 12)).toFixed(1);
+  const name = tunerNotes[tuningEstimate.note % 12] + (Math.floor(tuningEstimate.note / 12) - 1);
+  const inTune = Math.abs(cents) <= 3;
+  const tuning = inTune ? "In tune" : Math.abs(cents) + "¢ " + (cents < 0 ? "flat" : "sharp");
+  needle.hidden = false;
+  needle.style.setProperty("left", Math.max(0, Math.min(100, cents + 50)) + "%");
+  needle.dataset.inTune = display.dataset.inTune = String(inTune);
+  display.textContent = name + " · " + tuning + " · " + frequency + " Hz";
+}
+
 async function refreshTuner() {
   if (!current?.tuner || tuningRequest) return;
   tuningRequest = true;
   try {
     const data = await request("/api/tuner");
-    const needle = document.getElementById("tunerNeedle");
-    const display = document.getElementById("tunerReading");
-    const reading = data.reading;
-    needle.hidden = !reading;
-    if (reading) {
-      const cents = reading.cents;
-      needle.style.setProperty("left", Math.max(0, Math.min(100, cents + 50)) + "%");
-      const tuning = cents === 0 ? "in tune" : Math.abs(cents) + "¢ " + (cents < 0 ? "flat" : "sharp");
-      display.textContent = reading.note + " · " + tuning + " · " + reading.frequency + " Hz";
-    } else {
-      display.textContent = "Play one string";
-    }
+    if (current?.tuner) showTuning(data.reading, performance.now());
   } catch {
-    document.getElementById("tunerReading").textContent = "Waiting for guitar input";
+    if (current?.tuner) showTuning(null, performance.now());
   } finally {
     tuningRequest = false;
   }
@@ -526,6 +567,10 @@ function render(data) {
   tuner.disabled = !data.connected;
   tuner.setAttribute("aria-pressed", String(data.tuner));
   document.getElementById("tunerPanel").hidden = !data.tuner;
+  if (!data.tuner && tuningEstimate) {
+    tuningEstimate = undefined;
+    showTuning(null, performance.now());
+  }
   for (const [name, view] of views) {
     const settings = data.pedals[name];
     for (const [key, knobView] of view.controls) {

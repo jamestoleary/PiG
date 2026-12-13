@@ -10,7 +10,7 @@ class Element {
     this.handlers = {};
     this.attrs = {};
     this.dataset = {};
-    this.style = { setProperty() {} };
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.htmlFor = {};
     this.textContent = "";
   }
@@ -159,6 +159,26 @@ async function run() {
   ids.tunerToggle.handlers.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ids.tunerPanel.hidden, false);
+  const reading = (midi, cents) => ({frequency: 440 * 2 ** ((midi - 69 + cents / 100) / 12), cents});
+  const show = context.showTuning;
+  const needle = ids.tunerNeedle;
+  show(reading(69, 18), 1000);
+  assert.equal(needle.style.left, "68%");
+  show(reading(69, 8), 1250);
+  assert(parseFloat(needle.style.left) > 58 && parseFloat(needle.style.left) < 68);
+  show(null, 1500);
+  assert.equal(needle.hidden, false);
+  show(null, 2000);
+  assert.equal(needle.hidden, true);
+  show(reading(69, 49), 2250);
+  show(reading(70, -49), 2500);
+  assert.match(ids.tunerReading.textContent, /^A4 ·/);
+  show(reading(40, 0), 2750);
+  assert.match(ids.tunerReading.textContent, /^A4 ·/);
+  show(reading(40, 0), 3000);
+  assert.match(ids.tunerReading.textContent, /^E2 · In tune/);
+  assert.equal(needle.style.left, "50%");
+  assert.equal(needle.dataset.inTune, "true");
   ids.diagnostics.open = true;
   ids.diagnostics.handlers.toggle();
   await new Promise(resolve => setImmediate(resolve));

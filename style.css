@@ -34,9 +34,13 @@ button:focus-visible, .dial:has(input:focus-visible) { outline: 3px solid #fff; 
 .tuner-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
 .tuner-head h2 { margin: 0; }
 .tuner-head span { color: var(--muted); font-size: .84rem; }
-.tuner-meter { position: relative; height: .8rem; border-radius: .24rem; margin: .8rem 0; background: linear-gradient(90deg,#614143 0 45%,#536b47 45% 55%,#614143 55%); }
-#tunerNeedle { position: absolute; left: 50%; top: -.15rem; width: .2rem; height: 1.1rem; background: #f3c66d; transform: translateX(-50%); }
+.tuner-meter { position: relative; height: .8rem; border-radius: .24rem; margin: .8rem 0 .38rem; background: linear-gradient(90deg,#614143 0 47%,#536b47 47% 53%,#614143 53%); }
+#tunerNeedle { position: absolute; left: 50%; top: -.15rem; width: .24rem; height: 1.1rem; border-radius: .1rem; background: #f3c66d; transform: translateX(-50%); transition: left 230ms ease-out, background-color 160ms ease-out; }
+#tunerNeedle[data-in-tune="true"] { background: #d2f0a8; }
+.tuner-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: .76rem; }
 .tuner-reading { margin: .3rem 0; text-align: center; font-weight: 650; }
+.tuner-reading[data-in-tune="true"] { color: #d2f0a8; }
+@media (prefers-reduced-motion: reduce) { #tunerNeedle { transition: none; } }
 #tunerToggle[aria-pressed="true"] { color: #abd697; border-color: #abd697; }
 .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(.86rem, 1.65vw, 1.4rem); }
 .pedal {
