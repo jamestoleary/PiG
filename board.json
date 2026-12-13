@@ -1,0 +1,10 @@
+{
+  "overdrive": {"name":"Overdrive","color":"#efbd50","controls":{"drive":["Drive",0.5,12,0.1,3.3,""],"tone":["Tone",1500,10000,100,6000,"Hz"],"level":["Level",-6,15,0.5,6,"dB"]}},
+  "distortion": {"name":"Distortion","color":"#f38067","controls":{"gain":["Gain",2,38,0.5,18,""],"tone":["Tone",1200,8500,50,3450,"Hz"],"level":["Level",-12,8,0.5,-3,"dB"]}},
+  "phaser": {"name":"Phaser","color":"#9ace7f","controls":{"rate":["Rate",0.05,3,0.01,0.45,"Hz"],"depth":["Depth",0,100,1,70,"%"],"feedback":["Feedback",0,60,1,26,"%"]}},
+  "chorus": {"name":"Chorus","color":"#71c9d4","controls":{"rate":["Rate",0.05,3,0.01,0.72,"Hz"],"depth":["Depth",0,9,0.1,3.1,"ms"],"mix":["Mix",0,65,1,39,"%"]}},
+  "flanger": {"name":"Flanger","color":"#c1a2e8","controls":{"rate":["Rate",0.05,2,0.01,0.38,"Hz"],"depth":["Depth",0,6,0.1,3.2,"ms"],"feedback":["Feedback",0,60,1,35,"%"]}},
+  "tremolo": {"name":"Tremolo","color":"#e490b5","controls":{"rate":["Rate",0.5,12,0.1,4.2,"Hz"],"depth":["Depth",0,100,1,65,"%"],"shape":["Shape",0,100,1,24,"%"]}},
+  "delay": {"name":"Digital Delay","color":"#9bb5f2","controls":{"time":["Time",70,1200,5,370,"ms"],"feedback":["Feedback",0,75,1,35,"%"],"mix":["Mix",0,80,1,33,"%"]}},
+  "looper": {"name":"Looper","color":"#ed9289","controls":{"level":["Loop level",0,100,1,62,"%"]}}
+}

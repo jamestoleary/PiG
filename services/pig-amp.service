@@ -1,0 +1,16 @@
+[Unit]
+Description=PiG amplifier and speaker cabinet
+Requires=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service
+
+[Service]
+Type=exec
+Environment=PIPEWIRE_CONFIG_DIR=%h/.local/share/pig-pedal/amp
+Environment=LADSPA_PATH=%h/.local/share/pig-pedal/amp
+ExecStart=/usr/bin/pipewire -c amp.conf
+ExecStopPost=/usr/bin/python3 %h/.local/share/pig-pedal/amp/amp_control.py restore
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

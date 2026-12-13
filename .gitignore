@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.so
+*.f32
+*.wav
+*.deb
+.env*
+loops/
+settings.json
+board-preset.json
+board-live.json
+diagnostics-marks.json
+audio.conf
+amp.conf

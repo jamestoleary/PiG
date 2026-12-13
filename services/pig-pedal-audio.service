@@ -1,0 +1,15 @@
+[Unit]
+Description=PiG guitar audio
+Requires=pipewire.service wireplumber.service
+After=pipewire.service wireplumber.service
+
+[Service]
+Type=exec
+Environment=PIPEWIRE_CONFIG_DIR=%h/.local/share/pig-pedal
+Environment=LADSPA_PATH=%h/.local/share/pig-pedal
+Environment=PIG_LOOP_MEM=%t/pig-loop-banks
+ExecStartPre=/usr/bin/python3 %h/.local/share/pig-pedal/loop_store.py prepare
+ExecStart=/usr/bin/pipewire -c audio.conf
+Restart=on-failure
+RestartSec=2
+UMask=0077

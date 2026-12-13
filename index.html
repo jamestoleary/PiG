@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PiG Pedalboard</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="board-header">
+      <div>
+        <h1><span>PiG</span> Pedalboard</h1>
+        <p id="connection" class="connection" role="status">Waiting for Scarlett</p>
+      </div>
+      <div class="actions" aria-label="Board controls">
+        <button id="allOff" disabled>Bypass all</button>
+        <button id="recall" disabled>Recall board</button>
+        <button id="save" disabled>Save board</button>
+      </div>
+    </header>
+    <section class="tones" aria-labelledby="artist-tones">
+      <div class="tones-head">
+        <h2 id="artist-tones">Artist tones</h2>
+        <button id="returnTone" disabled>Return to my board</button>
+      </div>
+      <select id="tones" aria-label="Artist tone" disabled>
+        <option value="">Choose an artist tone</option>
+      </select>
+    </section>
+    <section class="amp" aria-labelledby="ampName">
+      <div class="amp-head">
+        <div>
+          <h2 id="ampName">British Crunch</h2>
+          <p>Amplifier &amp; modeled cabinet</p>
+        </div>
+        <button id="ampSwitch" class="stomp" type="button" aria-pressed="false" disabled><span class="switch-cap" aria-hidden="true"></span><span id="ampState">Amp bypassed</span></button>
+      </div>
+      <div id="ampKnobs" class="knobs"></div>
+    </section>
+    <div id="pedals" class="board" aria-label="Pedals in signal order"></div>
+    <details id="diagnostics" class="diagnostics">
+      <summary>Diagnostics</summary>
+      <dl id="metrics" class="metrics"></dl>
+      <div class="diagnostics-actions">
+        <button id="markDropout" disabled>Mark dropout</button>
+        <p id="diagnosticMessage" role="status"></p>
+      </div>
+      <ol id="dropoutMarks" aria-label="Recent marked dropouts"></ol>
+    </details>
+    <p id="message" role="status"></p>
+  </main>
+</body>
+</html>

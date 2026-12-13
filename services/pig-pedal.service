@@ -1,0 +1,14 @@
+[Unit]
+Description=PiG guitar effects dashboard
+Requires=pig-pedal-audio.service
+After=pig-pedal-audio.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 %h/.local/share/pig-pedal/dashboard.py
+Restart=on-failure
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=default.target
